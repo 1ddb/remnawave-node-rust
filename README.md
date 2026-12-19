@@ -71,8 +71,8 @@ the node settings or when creating the node.
 ### Debian package (optional)
 
 ```bash
-curl -fsSLO "https://github.com/1ddb/remnawave-node-rust/releases/download/v3.4.6/rw-node_3.4.6-1_$(dpkg --print-architecture).deb"
-sudo apt install "./rw-node_3.4.6-1_$(dpkg --print-architecture).deb"
+curl -fsSLO "https://github.com/1ddb/remnawave-node-rust/releases/download/v3.4.6-2/rw-node_3.4.6-2_$(dpkg --print-architecture).deb"
+sudo apt install "./rw-node_3.4.6-2_$(dpkg --print-architecture).deb"
 sudoedit /etc/rw-node/env   # paste SECRET_KEY from the Panel
 sudo docker stop remnanode || true   # free the port if the old container exists
 sudo systemctl enable --now rw-node

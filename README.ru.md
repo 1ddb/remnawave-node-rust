@@ -70,8 +70,8 @@ docker compose up -d
 ### Debian-пакет (опционально)
 
 ```bash
-curl -fsSLO "https://github.com/1ddb/remnawave-node-rust/releases/download/v3.4.6/rw-node_3.4.6-1_$(dpkg --print-architecture).deb"
-sudo apt install "./rw-node_3.4.6-1_$(dpkg --print-architecture).deb"
+curl -fsSLO "https://github.com/1ddb/remnawave-node-rust/releases/download/v3.4.6-2/rw-node_3.4.6-2_$(dpkg --print-architecture).deb"
+sudo apt install "./rw-node_3.4.6-2_$(dpkg --print-architecture).deb"
 sudoedit /etc/rw-node/env   # вставьте SECRET_KEY из панели
 sudo docker stop remnanode || true   # освободит порт, если старый контейнер есть
 sudo systemctl enable --now rw-node

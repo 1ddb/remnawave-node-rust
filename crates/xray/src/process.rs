@@ -12,6 +12,7 @@ use tracing::{error, info, warn};
 
 pub const CORE_LINK: &str = "/usr/local/bin/rw-core";
 pub const XRAY_LOG_FILE: &str = "/var/log/xray/current";
+const STOP_GRACE_PERIOD: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Error)]
 pub enum ProcessError {
@@ -210,9 +211,38 @@ impl XrayProcess {
         self.stopping.store(true, Ordering::SeqCst);
         let mut state = self.state.lock().await;
         if let Some(mut child) = state.child.take() {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            info!("Xray process stopped");
+            if let Some(pid) = child.id() {
+                info!("Sending SIGTERM to Xray process (pid {pid})");
+                if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } != 0 {
+                    let e = std::io::Error::last_os_error();
+                    warn!("Failed to send SIGTERM to Xray process (pid {pid}): {e}");
+                }
+            }
+
+            let stopped_gracefully =
+                match tokio::time::timeout(STOP_GRACE_PERIOD, child.wait()).await {
+                    Ok(Ok(status)) => {
+                        info!("Xray process stopped gracefully: {status}");
+                        true
+                    }
+                    Ok(Err(e)) => {
+                        warn!("Failed to wait for Xray process: {e}");
+                        false
+                    }
+                    Err(_) => {
+                        warn!(
+                            "Xray process did not stop within {:?}; sending SIGKILL",
+                            STOP_GRACE_PERIOD
+                        );
+                        false
+                    }
+                };
+
+            if !stopped_gracefully {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                info!("Xray process killed");
+            }
         }
         state.restart_count = 0;
         self.events.send_replace(ProcessEvent::Down);
