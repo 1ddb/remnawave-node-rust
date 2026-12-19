@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      base_version: ${{ steps.version.outputs.base_version }}
+      deb_version: ${{ steps.version.outputs.deb_version }}
     steps:
       - uses: actions/checkout@v7
       - name: Validate tag against workspace version
@@ -29,11 +31,25 @@ jobs:
             echo "cannot read workspace version from Cargo.toml" >&2
             exit 1
           fi
-          if [ "$version" != "$manifest_version" ]; then
+          base_version="$version"
+          if [[ "$version" == *-* ]]; then
+            base_version="${version%-*}"
+            revision="${version##*-}"
+            if ! [[ "$revision" =~ ^[0-9]+$ ]]; then
+              echo "tag ${tag} has a non-numeric revision suffix" >&2
+              exit 1
+            fi
+            deb_version="$version"
+          else
+            deb_version="${version}-1"
+          fi
+          if [ "$base_version" != "$manifest_version" ]; then
             echo "tag ${tag} does not match workspace version ${manifest_version}" >&2
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "base_version=${base_version}" >> "$GITHUB_OUTPUT"
+          echo "deb_version=${deb_version}" >> "$GITHUB_OUTPUT"
 
   deb:
     needs: preflight
@@ -60,13 +76,13 @@ jobs:
             build-essential cmake curl debhelper dpkg-dev fakeroot perl unzip zstd
       - name: Set Debian version from tag
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
+          DEB_VERSION: ${{ needs.preflight.outputs.deb_version }}
         run: |
           set -euo pipefail
           {
-            echo "rw-node (${VERSION}-1) unstable; urgency=medium"
+            echo "rw-node (${DEB_VERSION}) unstable; urgency=medium"
             echo
-            echo "  * Release ${VERSION}."
+            echo "  * Release ${DEB_VERSION}."
             echo
             echo " -- Remnawave <support@remnawave.com>  $(LC_ALL=C date -R)"
             echo
@@ -75,13 +91,13 @@ jobs:
           mv debian/changelog.new debian/changelog
       - name: Build package
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
+          DEB_VERSION: ${{ needs.preflight.outputs.deb_version }}
         run: |
           set -euo pipefail
           export PATH="/usr/local/cargo/bin:${PATH}"
           dpkg-buildpackage -us -uc -b -d
           mkdir -p dist
-          find .. -maxdepth 1 -name "rw-node_${VERSION}-1_*.deb" -exec mv {} dist/ \;
+          find .. -maxdepth 1 -name "rw-node_${DEB_VERSION}_*.deb" -exec mv {} dist/ \;
           test -n "$(ls -A dist)"
           ls -l dist
       - uses: actions/upload-artifact@v7
@@ -212,7 +228,7 @@ jobs:
         working-directory: ${{ runner.temp }}/digests
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
-          PRERELEASE: ${{ contains(github.ref_name, '-') }}
+          BASE_VERSION: ${{ needs.preflight.outputs.base_version }}
         run: |
           set -euo pipefail
           resolve() {
@@ -226,15 +242,13 @@ jobs:
             refs+=("ghcr.io/${{ github.repository }}@sha256:${digest}")
           done
 
-          major=${VERSION%%.*}
-          minor=${VERSION%.*}
+          major=${BASE_VERSION%%.*}
+          minor=${BASE_VERSION%.*}
           tags=$( {
             resolve "$VERSION"
-            if [ "$PRERELEASE" != "true" ]; then
-              resolve "$minor"
-              resolve "$major"
-              resolve latest
-            fi
+            resolve "$minor"
+            resolve "$major"
+            resolve latest
           } | sed 's/^/-t /' | tr '\n' ' ')
 
           echo "Tags: ${tags}"
