@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use rw_asn_lmdb::AsnLmdb;
 use rw_contract::commands::{
-    NodeHealthCheckResponseData, PluginConfig, StartXrayRequest, StartXrayResponseData,
+    Hashes, NodeHealthCheckResponseData, PluginConfig, StartXrayRequest, StartXrayResponseData,
     StartXraySystem,
 };
 use rw_contract::models::XrayWebhook;
@@ -23,12 +24,14 @@ use rw_node_plugins::state::PluginState;
 use rw_node_plugins::torrent;
 use rw_xray_rpc::{RpcError, XrayRpc};
 use serde_json::{Map, Value};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 
 use crate::api_config::{generate_api_config, InternalView, TorrentBlockerStateView};
 use crate::core_loader::CoreLoader;
 use crate::geodata::Geodata;
+use crate::hot_reload_plan::{plan_hot_reload, HotReloadPlan, InboundUserHashes};
 use crate::internal_service::InternalService;
 use crate::process::{ProcessEvent, ProcessStatus, XrayProcess, CORE_LINK, XRAY_LOG_FILE};
 
@@ -247,10 +250,11 @@ impl XrayService {
             warn!("Force restart requested");
         }
 
-        if self.is_xray_online.load(Ordering::SeqCst)
+        let can_skip_restart = self.is_xray_online.load(Ordering::SeqCst)
             && !self.disable_hashed_set_check
-            && !body.internals.force_restart
-        {
+            && !body.internals.force_restart;
+
+        if can_skip_restart {
             let should_restart = match self.rpc().await {
                 Some(rpc) => match rpc.get_sys_stats().await {
                     Ok(_) => self.internal.needs_restart(&body.internals.hashes).await,
@@ -289,6 +293,19 @@ impl XrayService {
             &self.internal_view,
             has_cap_net_admin(),
         );
+
+        if can_skip_restart && self.is_xray_online.load(Ordering::SeqCst) {
+            let _users_guard = self.internal.lock_users().await;
+            if self.apply_hot_reload(&body.internals.hashes, &full_config).await {
+                return StartXrayResponseData {
+                    is_started: true,
+                    version: self.xray_version.read().await.clone(),
+                    error: None,
+                    node_information,
+                    system,
+                };
+            }
+        }
 
         self.internal.debug_hashes(&body.internals.hashes).await;
         self.internal.extract_users_from_config(&body.internals.hashes, &full_config).await;
@@ -354,6 +371,152 @@ impl XrayService {
             node_information,
             system,
         }
+    }
+
+    async fn apply_hot_reload(&self, hashes: &Hashes, config: &Value) -> bool {
+        let prev = self.internal.get_xray_config().await;
+        let current = self.internal.get_inbound_user_hashes().await;
+        let incoming = hashes
+            .inbounds
+            .iter()
+            .map(|inbound| (inbound.tag.clone(), inbound.hash.clone()))
+            .collect();
+
+        let plan = match plan_hot_reload(&prev, config, &InboundUserHashes { current, incoming }) {
+            Ok(plan) => plan,
+            Err(reason) => {
+                info!("Hot reload is not possible ({reason}), restarting Xray Core.");
+                return false;
+            }
+        };
+
+        self.internal.extract_users_from_config(hashes, config).await;
+
+        if let Err(error) = self.execute_hot_reload(&plan).await {
+            error!("Hot reload failed, restarting Xray Core: {error}");
+            return false;
+        }
+
+        let tags = |list: &[Value]| {
+            list.iter()
+                .filter_map(|item| item.get("tag").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        info!(
+            "✔ Xray Core config hot reloaded.\n▸ Outbounds: +[{}] -[{}]\n▸ Inbounds: +[{}] -[{}]\n▸ Routing: {}",
+            tags(&plan.add_outbounds),
+            plan.removed_outbounds.join(", "),
+            tags(&plan.add_inbounds),
+            plan.remove_inbounds.join(", "),
+            if plan.routing.is_some() { "replaced" } else { "unchanged" },
+        );
+
+        true
+    }
+
+    async fn execute_hot_reload(&self, plan: &HotReloadPlan) -> Result<(), String> {
+        let stdin = ["stdin:".to_string()];
+
+        if !plan.replaced_outbounds.is_empty() {
+            self.xray_api("rmo", &plan.replaced_outbounds, None).await?;
+        }
+        if !plan.add_outbounds.is_empty() {
+            let payload = serde_json::json!({ "outbounds": &plan.add_outbounds });
+            self.xray_api("ado", &stdin, Some(&payload)).await?;
+        }
+        if let Some(routing) = &plan.routing {
+            let payload = serde_json::json!({ "routing": routing });
+            self.xray_api("adrules", &stdin, Some(&payload)).await?;
+        }
+        if !plan.removed_outbounds.is_empty() {
+            self.xray_api("rmo", &plan.removed_outbounds, None).await?;
+        }
+        if !plan.remove_inbounds.is_empty() {
+            self.xray_api("rmi", &plan.remove_inbounds, None).await?;
+        }
+        if !plan.add_inbounds.is_empty() {
+            let payload = serde_json::json!({ "inbounds": &plan.add_inbounds });
+            self.xray_api("adi", &stdin, Some(&payload)).await?;
+        }
+
+        Ok(())
+    }
+
+    async fn xray_api(
+        &self,
+        command: &str,
+        args: &[String],
+        stdin: Option<&Value>,
+    ) -> Result<(), String> {
+        let payload = match stdin {
+            Some(value) => Some(
+                serde_json::to_vec(value)
+                    .map_err(|error| format!("failed to serialize xray api payload: {error}"))?,
+            ),
+            None => None,
+        };
+
+        let mut process = tokio::process::Command::new(self.process.core_link());
+        process
+            .arg("api")
+            .arg(command)
+            .arg(format!("--server=unix-abstract:{}", self.internal_view.xtls_api_socket_path))
+            .arg("--timeout=30")
+            .args(args)
+            .stdin(if payload.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = process
+            .spawn()
+            .map_err(|error| format!("failed to spawn xray api {command}: {error}"))?;
+
+        let writer = match payload {
+            Some(bytes) => {
+                let mut pipe = child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| format!("xray api {command}: stdin is not piped"))?;
+                Some(tokio::spawn(async move {
+                    let _ = pipe.write_all(&bytes).await;
+                }))
+            }
+            None => None,
+        };
+
+        let output =
+            match tokio::time::timeout(Duration::from_secs(30), child.wait_with_output()).await {
+                Ok(Ok(output)) => {
+                    if let Some(writer) = writer {
+                        let _ = writer.await;
+                    }
+                    output
+                }
+                Ok(Err(error)) => {
+                    if let Some(writer) = writer {
+                        writer.abort();
+                    }
+                    return Err(format!("xray api {command} failed to run: {error}"));
+                }
+                Err(_) => {
+                    if let Some(writer) = writer {
+                        writer.abort();
+                    }
+                    return Err(format!("xray api {command} timed out"));
+                }
+            };
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let details = format!("{}{}", stderr.trim(), stdout.trim());
+            return Err(format!("xray api {command} exited with {}: {}", output.status, details));
+        }
+
+        Ok(())
     }
 
     async fn build_start_system(&self) -> StartXraySystem {

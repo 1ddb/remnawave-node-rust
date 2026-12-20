@@ -4,13 +4,14 @@ use std::sync::Arc;
 use rw_contract::commands::Hashes;
 use rw_hashed_set::HashedSet;
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{debug, info, warn};
 
 #[derive(Clone, Default)]
 pub struct InternalService {
     inner: Arc<Mutex<Inner>>,
     write_lock: Arc<Mutex<()>>,
+    users_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -157,6 +158,19 @@ impl InternalService {
 
     pub async fn get_xtls_config_inbounds(&self) -> HashSet<String> {
         self.inner.lock().await.xtls_config_inbounds.clone()
+    }
+
+    pub async fn get_inbound_user_hashes(&self) -> HashMap<String, String> {
+        let inner = self.inner.lock().await;
+        inner
+            .inbounds_hashmap
+            .iter()
+            .map(|(tag, users)| (tag.clone(), users.hash64_string()))
+            .collect()
+    }
+
+    pub async fn lock_users(&self) -> OwnedMutexGuard<()> {
+        self.users_lock.clone().lock_owned().await
     }
 
     pub async fn add_xtls_config_inbound(&self, inbound_tag: &str) {
