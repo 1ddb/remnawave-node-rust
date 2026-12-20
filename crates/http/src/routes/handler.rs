@@ -23,6 +23,8 @@ pub async fn add_user(
     uri: Uri,
     ContractJson(body): ContractJson<AddUserRequest>,
 ) -> Result<Json<AddUserResponse>, ApiError> {
+    let _users_guard = state.xray.internal().lock_users().await;
+
     let Some(first) = body.data.first() else {
         return Ok(Json(AddUserResponse {
             response: AddUserResponseData { success: true, error: None },
@@ -110,6 +112,8 @@ pub async fn remove_user(
     uri: Uri,
     ContractJson(body): ContractJson<RemoveUserRequest>,
 ) -> Result<Json<RemoveUserResponse>, ApiError> {
+    let _users_guard = state.xray.internal().lock_users().await;
+
     let inbound_tags = state.xray.internal().get_xtls_config_inbounds().await;
     if inbound_tags.is_empty() {
         return Ok(Json(RemoveUserResponse {
@@ -153,6 +157,8 @@ pub async fn add_users(
     uri: Uri,
     ContractJson(body): ContractJson<AddUsersRequest>,
 ) -> Result<Json<AddUsersResponse>, ApiError> {
+    let _users_guard = state.xray.internal().lock_users().await;
+
     for tag in &body.affected_inbound_tags {
         state.xray.internal().add_xtls_config_inbound(tag).await;
     }
@@ -237,6 +243,8 @@ pub async fn remove_users(
     uri: Uri,
     ContractJson(body): ContractJson<RemoveUsersRequest>,
 ) -> Result<Json<RemoveUsersResponse>, ApiError> {
+    let _users_guard = state.xray.internal().lock_users().await;
+
     let inbound_tags = state.xray.internal().get_xtls_config_inbounds().await;
     if inbound_tags.is_empty() {
         return Ok(Json(RemoveUsersResponse {
