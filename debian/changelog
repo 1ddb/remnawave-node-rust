@@ -1,3 +1,12 @@
+rw-node (3.4.6-3) unstable; urgency=medium
+
+  * Add Xray config hot reload without restarting Xray Core when possible.
+  * Add size-based Xray log rotation with LOG_LIMIT and LOG_ARCHIVES.
+  * Install xlogs helper in the Debian package and Docker image.
+  * Reload systemd and try-restart active service on package upgrade.
+
+ -- Remnawave <support@remnawave.com>  Mon, 21 Dec 2026 01:55:00 +0500
+
 rw-node (3.4.6-2) unstable; urgency=medium
 
   * Stop Xray Core with SIGTERM and escalate to SIGKILL after timeout.
