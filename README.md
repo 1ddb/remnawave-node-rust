@@ -29,7 +29,7 @@ content size**.
   authentication on every route.
 - Internal HTTP API on an abstract unix socket with token authentication.
 - Xray Core supervisor: process spawn, crash detection, exponential backoff
-  (1–30 s) and log capture in `/var/log/xray/current`.
+  (1–30 s) and size-limited log capture in `/var/log/xray/current`.
 - gRPC client for the Xray API, user handlers, statistics, geocheck, plugins
   and nftables.
 - Custom Xray core and geodata assets with SHA-256 verification and atomic
@@ -95,6 +95,8 @@ The package bundles Xray Core, geodata, the ASN database and geocheck.
 | `NFTABLES_ACCEPT_REPLY_TRAFFIC` | no | `false` | Accept reply traffic in nftables rules. |
 | `NFTABLES_TABLE_NAME` | no | `remnanode` | nftables table name; IPv6 uses a `6` suffix. |
 | `SUPPRESS_DUPLICATE_INSTANCE_WARNING` | no | `false` | Suppress the warning about another node in the same network namespace. |
+| `LOG_LIMIT` | no | `10M` | Maximum size of `/var/log/xray/current`; supports `K`/`M`/`G` suffixes (binary). `0` disables rotation. |
+| `LOG_ARCHIVES` | no | `1` | Number of rotated archives kept as `/var/log/xray/current.1`, `.2`, ...; `0` keeps only the current log. |
 | `XRAY_LOCATION_ASSET` | no | `/usr/local/share/xray` | Directory for Xray geodata assets. |
 | `RUST_LOG` | no | `info` | `tracing` filter (`debug` when `NODE_ENV=development`). |
 | `NODE_ENV` | no | `production` | Set to `development` for debug logs. |
@@ -121,6 +123,10 @@ rw-node cli --dump-config-raw
 rw-node cli --kill-sockets 203.0.113.10
 ```
 
+`xlogs` tails `/var/log/xray/current` (the last 10 lines by default; use
+`xlogs -f` to follow and `xlogs -n N` for another line count). It is available
+in the Docker image and the Debian package.
+
 ## Runtime files
 
 | Path | Purpose |
@@ -129,7 +135,8 @@ rw-node cli --kill-sockets 203.0.113.10
 | `/usr/local/bin/xray` | Bundled Xray core. |
 | `/usr/local/bin/xray-custom` | Installed custom Xray core. |
 | `/usr/local/bin/.rw-core.json` | Metadata of the installed custom core. |
-| `/var/log/xray/current` | Xray process output. |
+| `/var/log/xray/current` | Xray process output, rotated at `LOG_LIMIT`. |
+| `/var/log/xray/current.1`, `.2`, ... | Rotated log archives up to `LOG_ARCHIVES`. |
 | `/run/rw-node.env` | Generated internal tokens and socket names. |
 | `/usr/local/share/xray` | `geoip.dat` and `geosite.dat`. |
 | `/usr/local/share/asn/asn-prefixes.lmdb` | ASN prefix database. |

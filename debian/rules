@@ -25,6 +25,8 @@ override_dh_auto_install:
 	install -d debian/rw-node/usr/local/bin
 	ln -sf rw-node debian/rw-node/usr/local/bin/cli
 	ln -sf xray debian/rw-node/usr/local/bin/rw-core
+	printf '#!/bin/sh\nexec tail "$$@" /var/log/xray/current\n' > debian/rw-node/usr/local/bin/xlogs
+	chmod 755 debian/rw-node/usr/local/bin/xlogs
 	install -d debian/rw-node/var/log/xray
 	debian/fetch-assets.sh debian/rw-node
 

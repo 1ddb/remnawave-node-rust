@@ -82,6 +82,8 @@ fn main() {
                 nftables_accept_reply_traffic: config.nftables_accept_reply_traffic,
                 nftables_table_name: config.nftables_table_name.clone(),
                 core_link: rw_xray::process::CORE_LINK.to_string(),
+                log_limit: config.log_limit,
+                log_archives: config.log_archives,
             },
             network.clone(),
             asn,

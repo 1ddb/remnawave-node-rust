@@ -266,6 +266,8 @@ pub struct AppConfig {
     pub nftables_table_name: String,
     pub sni_verification: bool,
     pub suppress_duplicate_instance_warning: bool,
+    pub log_limit: u64,
+    pub log_archives: usize,
     pub payload: NodePayload,
 }
 
@@ -281,6 +283,8 @@ pub enum ConfigError {
 
 const DEFAULT_NFTABLES_TABLE_NAME: &str = "remnanode";
 const NFTABLES_TABLE_NAME_MAX_LEN: usize = 63;
+pub const DEFAULT_LOG_LIMIT: u64 = 10 * 1024 * 1024;
+pub const DEFAULT_LOG_ARCHIVES: usize = 1;
 
 fn parse_table_name(value: &str) -> Result<String, String> {
     let value = value.trim();
@@ -302,6 +306,52 @@ fn table_name_var(name: &'static str) -> Result<String, ConfigError> {
     match std::env::var(name) {
         Ok(value) => parse_table_name(&value).map_err(|value| ConfigError::InvalidVar(name, value)),
         Err(_) => Ok(DEFAULT_NFTABLES_TABLE_NAME.to_string()),
+    }
+}
+
+fn parse_log_limit(value: &str) -> Result<u64, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("empty value".to_string());
+    }
+
+    let split = value.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(value.len());
+    let (digits, suffix) = value.split_at(split);
+    if digits.is_empty() {
+        return Err("expected a number".to_string());
+    }
+
+    let number: u64 = digits.parse().map_err(|e: std::num::ParseIntError| e.to_string())?;
+    let multiplier = match suffix.trim().to_ascii_uppercase().as_str() {
+        "" | "B" => 1,
+        "K" | "KB" | "KIB" => 1024,
+        "M" | "MB" | "MIB" => 1024 * 1024,
+        "G" | "GB" | "GIB" => 1024 * 1024 * 1024,
+        other => return Err(format!("unknown suffix: {other}")),
+    };
+
+    number.checked_mul(multiplier).ok_or_else(|| "value is too large".to_string())
+}
+
+fn log_limit_var() -> Result<u64, ConfigError> {
+    match std::env::var("LOG_LIMIT") {
+        Ok(value) if value.trim().is_empty() => Ok(DEFAULT_LOG_LIMIT),
+        Ok(value) => parse_log_limit(&value)
+            .map_err(|e| ConfigError::InvalidVar("LOG_LIMIT", format!("{value}: {e}"))),
+        Err(_) => Ok(DEFAULT_LOG_LIMIT),
+    }
+}
+
+fn parse_log_archives(value: &str) -> Result<usize, String> {
+    value.trim().parse::<usize>().map_err(|e| e.to_string())
+}
+
+fn log_archives_var() -> Result<usize, ConfigError> {
+    match std::env::var("LOG_ARCHIVES") {
+        Ok(value) if value.trim().is_empty() => Ok(DEFAULT_LOG_ARCHIVES),
+        Ok(value) => parse_log_archives(&value)
+            .map_err(|e| ConfigError::InvalidVar("LOG_ARCHIVES", format!("{value}: {e}"))),
+        Err(_) => Ok(DEFAULT_LOG_ARCHIVES),
     }
 }
 
@@ -372,6 +422,8 @@ pub fn load() -> Result<AppConfig, ConfigError> {
             "SUPPRESS_DUPLICATE_INSTANCE_WARNING",
             false,
         )?,
+        log_limit: log_limit_var()?,
+        log_archives: log_archives_var()?,
         payload,
     })
 }
@@ -481,6 +533,32 @@ mod tests {
         assert!(parse_table_name("-node").is_err());
         assert!(parse_table_name("node name").is_err());
         assert!(parse_table_name(&"a".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn log_limit_parses_suffixes() {
+        assert_eq!(parse_log_limit("0"), Ok(0));
+        assert_eq!(parse_log_limit("1024"), Ok(1024));
+        assert_eq!(parse_log_limit("10K"), Ok(10 * 1024));
+        assert_eq!(parse_log_limit("10kb"), Ok(10 * 1024));
+        assert_eq!(parse_log_limit("10MiB"), Ok(10 * 1024 * 1024));
+        assert_eq!(parse_log_limit("1G"), Ok(1024 * 1024 * 1024));
+        assert_eq!(parse_log_limit("1 G"), Ok(1024 * 1024 * 1024));
+        assert!(parse_log_limit("").is_err());
+        assert!(parse_log_limit("10X").is_err());
+        assert!(parse_log_limit("M").is_err());
+        assert!(parse_log_limit("-1").is_err());
+        assert!(parse_log_limit("999999999999999999999").is_err());
+    }
+
+    #[test]
+    fn log_archives_parses_usize() {
+        assert_eq!(parse_log_archives("0"), Ok(0));
+        assert_eq!(parse_log_archives("1"), Ok(1));
+        assert_eq!(parse_log_archives(" 25 "), Ok(25));
+        assert!(parse_log_archives("-1").is_err());
+        assert!(parse_log_archives("abc").is_err());
+        assert!(parse_log_archives("").is_err());
     }
 
     #[test]

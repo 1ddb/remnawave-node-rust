@@ -88,9 +88,8 @@ RUN apk add --no-cache ca-certificates iproute2 \
     && mkdir -p /var/log/xray /run \
     && ln -s /usr/local/bin/xray /usr/local/bin/rw-core \
     && ln -s /usr/local/bin/rw-node /usr/local/bin/cli \
-    && printf '#!/bin/sh\ntail -n +1 -f /var/log/xray/current\n' > /usr/local/bin/xlogs \
-    && printf '#!/bin/sh\ntail -n +1 -f /var/log/xray/current\n' > /usr/local/bin/xerrors \
-    && chmod +x /usr/local/bin/xlogs /usr/local/bin/xerrors
+    && printf '#!/bin/sh\nexec tail "$@" /var/log/xray/current\n' > /usr/local/bin/xlogs \
+    && chmod +x /usr/local/bin/xlogs
 
 COPY --from=build /usr/local/bin/rw-node /usr/local/bin/rw-node
 COPY --from=xray /usr/local/bin/xray /usr/local/bin/xray

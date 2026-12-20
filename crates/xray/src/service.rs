@@ -41,6 +41,8 @@ pub struct XrayServiceConfig {
     pub nftables_accept_reply_traffic: bool,
     pub nftables_table_name: String,
     pub core_link: String,
+    pub log_limit: u64,
+    pub log_archives: usize,
 }
 
 pub struct XrayService {
@@ -70,6 +72,8 @@ impl XrayService {
         let process = XrayProcess::new(
             config.core_link.clone(),
             XRAY_LOG_FILE,
+            config.log_limit,
+            config.log_archives,
             &config.xtls_api_socket_path,
             &config.internal_socket_path,
             &config.internal_rest_token,

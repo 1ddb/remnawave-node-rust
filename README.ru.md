@@ -29,7 +29,7 @@ Node.js-версия, а Docker-образ примерно **в 2.9 раза м
   на всех маршрутах.
 - Внутренний HTTP API на абстрактном unix-сокете с токен-аутентификацией.
 - Супервизор Xray Core: запуск процесса, отслеживание падений, экспоненциальный
-  backoff (1–30 с) и запись логов в `/var/log/xray/current`.
+  backoff (1–30 с) и запись логов в `/var/log/xray/current` с ограничением размера.
 - gRPC-клиент Xray API, обработчики пользователей, статистика, geocheck,
   плагины и nftables.
 - Кастомное ядро Xray и geodata с проверкой SHA-256 и атомарной установкой.
@@ -94,6 +94,8 @@ sudo systemctl enable --now rw-node
 | `NFTABLES_ACCEPT_REPLY_TRAFFIC` | нет | `false` | Принимать reply-трафик в правилах nftables. |
 | `NFTABLES_TABLE_NAME` | нет | `remnanode` | Имя таблицы nftables; для IPv6 используется суффикс `6`. |
 | `SUPPRESS_DUPLICATE_INSTANCE_WARNING` | нет | `false` | Не предупреждать о втором node в том же network namespace. |
+| `LOG_LIMIT` | нет | `10M` | Максимальный размер `/var/log/xray/current`; поддерживаются суффиксы `K`/`M`/`G` (двоичные). `0` отключает ротацию. |
+| `LOG_ARCHIVES` | нет | `1` | Количество хранимых архивов `/var/log/xray/current.1`, `.2`, ...; `0` — только текущий лог. |
 | `XRAY_LOCATION_ASSET` | нет | `/usr/local/share/xray` | Каталог geodata-ассетов Xray. |
 | `RUST_LOG` | нет | `info` | Фильтр `tracing` (`debug` при `NODE_ENV=development`). |
 | `NODE_ENV` | нет | `production` | Укажите `development` для debug-логов. |
@@ -120,6 +122,10 @@ rw-node cli --dump-config-raw
 rw-node cli --kill-sockets 203.0.113.10
 ```
 
+`xlogs` показывает `/var/log/xray/current` (по умолчанию последние 10 строк;
+`xlogs -f` — следить, `xlogs -n N` — другое количество строк). Доступен
+в Docker-образе и Debian-пакете.
+
 ## Runtime-файлы
 
 | Путь | Назначение |
@@ -128,7 +134,8 @@ rw-node cli --kill-sockets 203.0.113.10
 | `/usr/local/bin/xray` | Штатное ядро Xray. |
 | `/usr/local/bin/xray-custom` | Установленное кастомное ядро Xray. |
 | `/usr/local/bin/.rw-core.json` | Метаданные установленного кастомного ядра. |
-| `/var/log/xray/current` | Вывод процесса Xray. |
+| `/var/log/xray/current` | Вывод процесса Xray, ротация по `LOG_LIMIT`. |
+| `/var/log/xray/current.1`, `.2`, ... | Архивы лога до `LOG_ARCHIVES`. |
 | `/run/rw-node.env` | Сгенерированные внутренние токены и имена сокетов. |
 | `/usr/local/share/xray` | `geoip.dat` и `geosite.dat`. |
 | `/usr/local/share/asn/asn-prefixes.lmdb` | База префиксов ASN. |
